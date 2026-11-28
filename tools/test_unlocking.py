@@ -260,6 +260,8 @@ class UnlockingTest(unittest.TestCase):
         try:
             with self.assertRaises(ul.UnlockError) as e:
                 ul.push_service_secrets({"s3-access-b": "AK"})
+            with self.assertRaises(ul.UnlockError):         # U3: the manifests' push token too
+                ul.push_service_secrets({"gitlab-read": "glpat-r", "gitlab-mirror": "glpat-m"})
         finally:
             ul._writer_configured = real
         self.assertIn("store-writer is configured but not running", str(e.exception))

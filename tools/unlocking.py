@@ -289,6 +289,12 @@ def _writer_configured():
 AS_HEADER = {"github-read": "Bearer "}
 
 
+def _writers(slot):
+    """A slot for the store writer when it runs (the store's keypair, the manifests' push
+    token): never the credentials proxy, which the web-facing backend reaches."""
+    return slot.startswith("s3-") or slot == "gitlab-mirror"
+
+
 def push_service_secrets(secrets):
     """Pushes the service secrets into the running proxies; returns {service: [slots]}."""
     if not secrets:
@@ -296,7 +302,7 @@ def push_service_secrets(secrets):
     # (A new client certificate makes the proxy rebuild its HTTPS client:
     # requests in flight through it are cut, and retried by the services.)
     writer = running(WRITER)
-    if not writer and _writer_configured() and any(k.startswith("s3-") for k in secrets):
+    if not writer and _writer_configured() and any(_writers(k) for k in secrets):
         raise UnlockError("%s is configured but not running: start it first"
                           " (docker compose --profile store up -d %s), then push again"
                           % (WRITER, WRITER))
@@ -306,8 +312,7 @@ def push_service_secrets(secrets):
             raise UnlockError("%s did not take the client certificate: %s" % (service, out.strip()))
     where = {}
     for slot in sorted(secrets):
-        service = (WRITER if writer and (slot.startswith("s3-") or slot == "gitlab-mirror")
-                   else CRED_PROXY)
+        service = WRITER if writer and _writers(slot) else CRED_PROXY
         value = secrets[slot]
         if slot in AS_HEADER and not value.startswith(AS_HEADER[slot]):
             value = AS_HEADER[slot] + value
