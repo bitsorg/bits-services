@@ -81,11 +81,10 @@ class SiteStoreTest(unittest.TestCase):
         self.assertIsNone(ss.collect()["console_key"])
 
     def test_plan_then_apply(self):
-        new = json.loads(json.dumps(CONFIG))
-        new["bindings"].append({"prefix": "/sources", "volume": "v", "key_prefix": "SOURCES"})
+        new = dict(json.loads(json.dumps(CONFIG)), index_verify="12h")
         p = ss.plan(new, {"BITS_STORE_V_AK": "akid", "BITS_STORE_V_SK": "secret-value"})
         self.assertEqual((p["credentials"], p["restart"]), ({"BITS_STORE_V_AK": "will set", "BITS_STORE_V_SK": "will set"}, True))
-        self.assertTrue(any("/sources" in ln for ln in p["diff"]))
+        self.assertTrue(any("12h" in ln for ln in p["diff"]))
         args, _, env = self.docker.calls[-1]
         self.assertEqual(self.docker.seen, new)                       # bits-store checked the new one
         self.assertIn("-e", args)
@@ -107,8 +106,12 @@ class SiteStoreTest(unittest.TestCase):
         for name in ("DOCKER_HOST", "BITS_STORE_PORT", "PATH"):      # compose's, or root's environment
             bad = json.loads(json.dumps(CONFIG))
             bad["volumes"]["v"]["access_key_env"] = name
+            with open(self.cfg, "w") as f:                             # as written by hand
+                json.dump(bad, f)
             with self.assertRaisesRegex(ss.Refused, "key name", msg=name):
                 ss.plan(bad, {name: "x"})
+        with open(self.cfg, "w") as f:
+            json.dump(CONFIG, f)
         with self.assertRaisesRegex(ss.Refused, "not a key name the volumes name"):
             ss.plan(CONFIG, {"BITS_STORE_OTHER": "x"})
         with open(ss.CREDENTIALS, "w") as f:                           # hand-added lines stay out
@@ -140,6 +143,45 @@ class SiteStoreTest(unittest.TestCase):
         args = self.docker.calls[-1][0]
         self.assertIn("BITS_STORE_V_SK=", args)                                   # not the env_file's old one
         self.assertIn("BITS_STORE_V_AK", args)
+
+    def test_a_trusted_key_is_only_the_signers_own(self):
+        # SS1: a bits-admin taken over could add a key of its own as signer admin.
+        for kid, entry in (("mine", {"x": "C" * 43, "signer": "admin"}),            # not the signer's
+                           ("console-1", {"x": "A" * 43, "signer": "admin"}),       # a role it lacks
+                           ("odd", {"x": "B" * 43, "signer": "root"})):
+            bad = json.loads(json.dumps(CONFIG))
+            bad["keys"][kid] = entry
+            with self.assertRaisesRegex(ss.Refused, "by hand on the host", msg=kid):
+                ss.plan(bad)
+        good = json.loads(json.dumps(CONFIG))
+        good["keys"]["admin-1"] = {"x": "B" * 43, "signer": "admin"}                # the signer's own
+        ss.plan(good)
+        del good["keys"]["console-1"]                                               # taking trust away
+        ss.plan(good)
+        self.docker.pubkey = (1, "", "no such service")                             # signer not running
+        with self.assertRaisesRegex(ss.Refused, "admin-1"):
+            ss.plan(good)
+
+    def test_who_reads_what_is_changed_by_hand(self):
+        # SS1: the helper takes bits-admin's word for the store's configuration too.
+        for change in (lambda c: c["bindings"][0].update(public=True), lambda c: c["bindings"][0].update(gate="group"),
+                       lambda c: c["bindings"][0].update(deny=[]), lambda c: c["volumes"]["v"].update(endpoint="https://x"),
+                       lambda c: c.update(fetch={"site_hosts": ["intranet"]}), lambda c: c.update(issuer="https://x"),
+                       lambda c: c["bindings"].append({"prefix": "/x", "volume": "v"})):
+            bad = json.loads(json.dumps(CONFIG))
+            change(bad)
+            with self.assertRaisesRegex(ss.Refused, "only by hand on the host"):
+                ss.plan(bad)
+        ss.plan(dict(json.loads(json.dumps(CONFIG)), index_verify="12h", fetch={"untrusted_per_domain": 10}))
+        for odd in ({"access_log": "none"}, {"manifest_keys": ["PEM"]}, {"keys.evil": 1}):
+            with self.assertRaisesRegex(ss.Refused, "only by hand on the host", msg=odd):
+                ss.plan(dict(json.loads(json.dumps(CONFIG)), **odd))
+        for odd in ({"x": "B" * 43, "signer": ["admin"]}, {"signer": "admin"}):      # refused, not a crash
+            bad = json.loads(json.dumps(CONFIG))
+            bad["keys"]["k"] = odd
+            self.docker.pubkey = (1, "", "down")
+            with self.assertRaisesRegex(ss.Refused, "by hand on the host"):
+                ss.plan(bad)
 
     def test_refusals_write_nothing(self):
         before = open(self.cfg).read()

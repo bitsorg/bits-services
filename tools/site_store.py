@@ -4,6 +4,10 @@
 config.json, the names of the keys in secrets/bits-store.env (never their values) and
 the console's store-token keys (people's, build jobs' and the admin API's). A change is checked by bits-store itself (-check) before
 it is written; the running store reloads config.json, new keys need make store-up.
+The helper takes bits-admin's word, so only the volumes' keys (S3), tuning and the
+store's trusted keys as the store-token signer itself holds them change here; who
+reads what, the volumes and bindings, fetching, tokens, logs and the manifest keys
+change by hand on the host.
 
     tools/site_store.py       # the JSON the host helper hands bits-admin
 """
@@ -104,6 +108,50 @@ def admin_kid():
     return unlocking._env_file().get("BITS_STORE_ADMIN_TOKEN_KID") or "admin-1"
 
 
+_ROLES = {"user": (ROUTE, PREFIX), "build": (BUILD_ROUTE, BUILD_PREFIX), "admin": (ADMIN_ROUTE, ADMIN_PREFIX)}
+# What else of config.json may change here: tuning only (not access_log, the record of
+# writes, nor manifest_keys, which decide what store-gc may collect).
+ADMIN_MAY = (("url_lifetime",), ("index_verify",), ("fetch", "untrusted_per_subject"),
+             ("fetch", "untrusted_per_domain"))
+_GONE = object()
+
+
+def _changed(old, new, at=()):
+    """The paths (tuples of keys) where *new* differs from *old*, objects field by field."""
+    old, new = ({} if v is _GONE and isinstance(w, dict) else v for v, w in ((old, new), (new, old)))
+    if isinstance(old, dict) and isinstance(new, dict):
+        for k in sorted(set(old) | set(new), key=str):
+            yield from _changed(old.get(k, _GONE), new.get(k, _GONE), at + (k,))
+    elif old != new:
+        yield at
+
+
+def _trust_checked(config, old_text):
+    """Only ADMIN_MAY and "keys" differ from *old_text*, and each key new or changed is the
+    signer's own for its role, as the signer reports it (SS1): the helper takes bits-admin's word."""
+    try:
+        old = json.loads(old_text) if old_text else {}
+    except ValueError:
+        old = None
+    if not isinstance(old, dict):
+        raise Refused("config.json is not a JSON object: mend it by hand on the host")
+    by_hand = [".".join(map(str, p)) for p in _changed(old, config) if p not in ADMIN_MAY and p[:1] != ("keys",)]
+    if by_hand:
+        raise Refused("%s: only by hand on the host" % ", ".join(by_hand[:8]))
+    keys, before = config.get("keys") or {}, old.get("keys") or {}
+    if not isinstance(keys, dict) or not isinstance(before, dict):
+        raise Refused("keys: a mapping of key ids")
+    for kid, entry in sorted(keys.items()):
+        if before.get(kid) == entry:
+            continue
+        role = entry.get("signer") if isinstance(entry, dict) else None
+        x = entry.get("x") if isinstance(entry, dict) else None
+        if not (isinstance(role, str) and role in _ROLES and isinstance(x, str) and x
+                and x == console_key(*_ROLES[role])):
+            raise Refused("keys: %s is not the store-token signer's own %s key: add or change it by hand"
+                          " on the host" % (kid, role if isinstance(role, str) else "signer"))
+
+
 def _named(config):
     """The key names the config's volumes name; each one of the store's own."""
     vols = config.get("volumes") if isinstance(config.get("volumes"), dict) else {}
@@ -116,10 +164,11 @@ def _named(config):
     return names
 
 
-def _proposed(config, credentials, current):
+def _proposed(config, credentials, current, old_text):
     """(config.json text, the keys after the change, what changes in them by name)."""
     if not isinstance(config, dict):
         raise Refused("config: a JSON object, as bits-store's config.json")
+    _trust_checked(config, old_text)
     named = _named(config)
     text = json.dumps(config, indent=1) + "\n"
     if len(text) > MAX_CONFIG:
@@ -173,7 +222,7 @@ def plan(config, credentials=None):
         raise Refused("%s does not exist (DEPLOYMENT.md, \"The store service\")"
                       % os.path.relpath(os.path.dirname(config_path()), DIR))
     old, current, base = _current()
-    text, merged, changes, named = _proposed(config, credentials, current)
+    text, merged, changes, named = _proposed(config, credentials, current, old)
     _check(text, merged, named)
     return {"base": base, "credentials": changes, "restart": bool(changes),
             "diff": list(difflib.unified_diff(old.splitlines(), text.splitlines(), "config.json", "config.json",
@@ -186,7 +235,7 @@ def apply(config, credentials, base):
     old, current, now = _current()
     if base != now:
         raise Refused("the store's configuration changed since the plan: plan again")
-    text, merged, changes, named = _proposed(config, credentials, current)
+    text, merged, changes, named = _proposed(config, credentials, current, old)
     _check(text, merged, named)
     written, backup = site_profile.write_env(config_path(), text, mode=0o644)
     if changes:  # quoted: compose takes the value as written, $ and # included

@@ -155,7 +155,7 @@ def collect(env_path=site_profile.ENV_FILE, compose_path=COMPOSE, example_path=E
                   "unset" if key in derived and value is None else
                   "overridden" if key in derived else
                   "set" if value is not None else "default" if compose.get("default") else "unset")
-        settings.append({"key": key, "secret": secret, "origin": origin,
+        settings.append({"key": key, "secret": secret, "origin": origin, "by_hand": not ADMIN_MAY.match(key),
                          "value": None if secret or key in withheld or value is None else value,
                          "set": bool(env.get(key)), "default": None if secret else compose.get("default"),
                          "services": compose.get("services", []),
@@ -174,6 +174,14 @@ def collect(env_path=site_profile.ENV_FILE, compose_path=COMPOSE, example_path=E
 
 NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 NOT_HERE = re.compile(r"^(COMPOSE|DOCKER)_")  # they steer compose itself, not a service
+# What bits-admin may change: retention, tuning, the help chat's model (HH1). The helper
+# takes its word, so every other setting (who is trusted, where data and keys go, what
+# runs, what is mounted) changes by hand on the host, and so does a setting added later.
+ADMIN_MAY = re.compile(r"^(VM_RETENTION|VL_RETENTION|VL_MAX_DISK|RUNNER_SD_PROJECT_ID|RUNNER_SD_DESC_REGEX"
+                       r"|BITS_CATALOG_TTL|BITS_CHAT_MODEL"
+                       r"|BITS_CHAT_EMBED_MODEL|BITS_CHAT_CONTEXT|BITS_CHAT_THINK|BITS_CHAT_EXPLAIN_THINK"
+                       r"|BITS_ORCH_INTERVAL|BITS_ORCH_LOOKBACK_DAYS|BITS_ORCH_BACKFILL_DAYS"
+                       r"|BITS_ORCH_DEFAULT_ARCH|BITS_ORCH_QUEUE|BITS_ORCH_CVMFS_STATUS|SCANNER_DB_REFRESH_HOURS)$")
 _KEY = os.urandom(32)  # this process's: a base names an .env, yet tells nothing of its secrets
 
 
@@ -228,7 +236,9 @@ def _from_changes(old, kept, changes, known):
         plain, _ = site_profile.setup_env(base, facts, sets, {})
     except ValueError as e:  # site_profile's own words: keys and rules
         raise Refused(str(e))
-    return plain
+    # a derived key .env lacks stays out unless asked for (set, followed, or its facts changed)
+    return {k: v for k, v in plain.items() if k in old or k in sets or k in follows or k not in derived_then
+            or derived_now.get(k) != derived_then[k]}
 
 
 def _from_profile(old, text, known):
@@ -319,6 +329,10 @@ def edited(text, changes, known=None):
     steering = [k for k, _, _ in diff if NOT_HERE.match(k)]
     if steering:
         raise Refused("%s: they steer docker compose itself, change them by hand" % ", ".join(steering))
+    trusting = [k for k, _, _ in diff if not ADMIN_MAY.match(k)]
+    if trusting:
+        raise Refused("%s: only by hand on the host (bits-admin may change retention, tuning and"
+                      " the help chat's model)" % ", ".join(trusting))
     leaking = [k for k, _, v in diff if v and (site_profile.is_secret(k, v) or sensitive(v))]
     if leaking:  # a credential must not become a plain setting, nor show in the plan
         raise Refused("would write a credential into %s" % ", ".join(leaking))

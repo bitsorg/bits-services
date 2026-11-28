@@ -529,6 +529,16 @@ the store must enter: `chmod 755 config/bits-store`). Compose 2.24 or newer read
 optional key file. bits-admin rewrites `secrets/bits-store.env` (`NAME='value'`), its
 keys named `BITS_STORE_...` by the volumes.
 
+The host helper does what bits-admin asks, so bits-admin changes only what decides
+nothing about trust; the rest changes by hand on the host. In `.env` it may change
+the settings `ADMIN_MAY` in `tools/site_settings.py` names (retention, tuning, the
+help chat's model): any other setting, the facts with it, and any setting
+added later, is edited in `.env` by hand, then the services recreated. In the
+store's `config.json` it may change `ADMIN_MAY` of `tools/site_store.py` (tuning),
+the volumes' S3 keys, and a key in `"keys"` only as the
+store-token signer's own for that role (the helper asks the signer); bindings,
+volumes, fetching, tokens and any other key are edited by hand.
+
 bits-store (v0.2.0 or newer: older releases refuse `-data`) keeps an index of what
 each bucket holds in the `bits-store-data` volume: each write through it adds its
 object, and it lists each bucket against the index at start when new, then daily
