@@ -136,11 +136,53 @@ def signing_key_id(service=SIGNER, route=SIGN_ROUTE):
     return keyid.strip()
 
 
+def trusted_key_ids():
+    """The ids of the keys bits trusts for manifests (keys/*.pem of the bits checkout the
+    backend is built from, BITS_SRC), or None when there is none to compare with."""
+    import hashlib
+    from cryptography.hazmat.primitives import serialization as s
+    d = os.path.join(DIR, _env_file().get("BITS_SRC") or "./bits", "keys")
+    ids = set()
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+        if not name.endswith((".pem", ".pub")) or not os.path.isfile(os.path.join(d, name)):
+            continue                                # the policy, restricted/, never a FIFO
+        try:
+            with open(os.path.join(d, name), "rb") as f:
+                pub = s.load_pem_public_key(f.read())
+            ids.add(hashlib.sha256(pub.public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)).hexdigest()[:16])
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return ids or None
+
+
+def _key_id16(seed_b64):
+    """bits' id of the key with this seed (trust.key_id): sha256 of the raw public key."""
+    import hashlib
+    from cryptography.hazmat.primitives import serialization as s
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    pub = Ed25519PrivateKey.from_private_bytes(base64.b64decode(seed_b64)).public_key()
+    return hashlib.sha256(pub.public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)).hexdigest()[:16]
+
+
+def check_signing_key(seed_b64, expected=""):
+    """Before it is pushed (U6): the key is *expected* (else .env's BITS_SIGNING_KEY_ID16,
+    for a key bits does not ship), else one of bits' keys/*.pem when there are any."""
+    kid = _key_id16(seed_b64)
+    expected = (expected or _env_file().get("BITS_SIGNING_KEY_ID16", "")).split("#")[0].strip().lower()
+    if expected and kid != expected:
+        raise UnlockError("the key is %s, not the expected %s: not pushed" % (kid, expected))
+    trusted = None if expected else trusted_key_ids()
+    if trusted and kid not in trusted:
+        raise UnlockError("the key %s is not one bits trusts (keys/*.pem: %s): not pushed; for a key bits"
+                          " does not ship, set BITS_SIGNING_KEY_ID16 in .env" % (kid, ", ".join(sorted(trusted))))
+
+
 def unlock_signer(passphrase, enc_path=SIGN_KEY, store_path=STORE_KEY, build_path=BUILD_KEY,
-                  restricted_path=RESTRICTED_KEY, admin_path=None):
-    """Decrypts and pushes the signing key, and the store-token signer's keys there
-    are; returns (what the proxy said, key id)."""
+                  restricted_path=RESTRICTED_KEY, admin_path=None, expected=""):
+    """Decrypts and pushes the signing key, once check_signing_key took it, and the
+    store-token signer's keys there are; returns (what the proxy said, key id)."""
     seeds = [(SIGN_SLOT, decrypt_signing_seed(enc_path, passphrase), SIGNER)]  # all, before pushing
+    check_signing_key(seeds[0][1], expected)
     for slot, path in ((STORE_SLOT, store_path), (BUILD_SLOT, build_path),
                        (RESTRICTED_SLOT, restricted_path), (ADMIN_SLOT, admin_path or ADMIN_KEY)):
         if os.path.isfile(path):
@@ -457,7 +499,7 @@ def main(argv):
     print(">> decrypting and pushing into slot '%s' (you will be prompted for the passphrase) ..."
           % SIGN_SLOT, flush=True)
     try:
-        said, keyid = unlock_signer(getpass.getpass("Passphrase: ").encode(), enc)
+        said, keyid = unlock_signer(getpass.getpass("Passphrase: ").encode(), enc, expected=expect)
     except UnlockError as e:
         sys.exit(str(e) + (": " + e.detail if e.detail else ""))
     sys.stdout.write(said)
@@ -466,6 +508,8 @@ def main(argv):
     if expect and keyid16 != expect:
         sys.exit("ERROR: loaded key_id %s != expected %s" % (keyid16, expect))
     print(">> OK: matches expected trust anchor %s" % expect if expect
+          else ">> OK: checked before it was pushed (bits' keys/*.pem, or BITS_SIGNING_KEY_ID16)"
+          if trusted_key_ids() or _env_file().get("BITS_SIGNING_KEY_ID16")
           else ">> compare %s against the key_id bits ships (keys/*.pem)." % keyid16)
 
 

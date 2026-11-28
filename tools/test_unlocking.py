@@ -42,6 +42,9 @@ class FakeCompose:
         return 1, "", "unexpected"
 
 
+REAL_TRUSTED = ul.trusted_key_ids
+
+
 class UnlockingTest(unittest.TestCase):
     def setUp(self):
         self.real, self.fake = ul._compose, FakeCompose()
@@ -49,8 +52,11 @@ class UnlockingTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.admin = mock.patch.object(ul, "ADMIN_KEY", os.path.join(self.tmp.name, "no-admin-key"))
         self.admin.start()                  # never the checkout's own
+        self.trusted = mock.patch.object(ul, "trusted_key_ids", lambda: None)
+        self.trusted.start()                # nor its bits' keys
 
     def tearDown(self):
+        self.trusted.stop()
         self.admin.stop()
         ul._compose = self.real
         self.tmp.cleanup()
@@ -73,6 +79,37 @@ class UnlockingTest(unittest.TestCase):
         import base64
         raw = key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
         self.assertEqual(value, base64.b64encode(raw).decode())
+
+    def test_the_signing_key_is_one_bits_trusts(self):
+        # U6: checked before it is pushed, with bits' own key id (trust.key_id).
+        import hashlib
+        path, key = self.key()
+        kid = hashlib.sha256(key.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw)).hexdigest()[:16]
+        keys = os.path.join(self.tmp.name, "bits", "keys")
+        os.makedirs(os.path.join(keys, "restricted"))
+        with open(os.path.join(keys, "public-key.pem"), "wb") as f:        # another key
+            f.write(Ed25519PrivateKey.generate().public_key().public_bytes(
+                s.Encoding.PEM, s.PublicFormat.SubjectPublicKeyInfo))
+        with open(os.path.join(keys, "key-policy.json"), "w") as f:
+            f.write("{}")
+        os.mkfifo(os.path.join(keys, "fifo.pem"))                          # never opened
+        none = os.path.join(self.tmp.name, "none")
+        env = {}
+        with mock.patch.object(ul, "DIR", self.tmp.name), mock.patch.object(ul, "_env_file", lambda: env), \
+                mock.patch.object(ul, "trusted_key_ids", REAL_TRUSTED):
+            with self.assertRaisesRegex(ul.UnlockError, "%s is not one bits trusts" % kid):
+                ul.unlock_signer(b"test-pass", path, none)
+            self.assertEqual(self.fake.calls, [])                          # nothing pushed
+            ul.unlock_signer(b"test-pass", path, none, expected=kid)       # the key bits does not ship
+            env["BITS_SIGNING_KEY_ID16"] = kid.upper() + "  # a testbed's"   # as written by hand
+            ul.unlock_signer(b"test-pass", path, none)
+            with self.assertRaisesRegex(ul.UnlockError, "not the expected"):
+                ul.unlock_signer(b"test-pass", path, none, expected="0" * 16)
+            with open(os.path.join(keys, "public-key.pem"), "wb") as f:    # now bits ships it
+                f.write(key.public_key().public_bytes(s.Encoding.PEM, s.PublicFormat.SubjectPublicKeyInfo))
+            del env["BITS_SIGNING_KEY_ID16"]
+            self.assertEqual(ul.trusted_key_ids(), {kid})
+            ul.unlock_signer(b"test-pass", path, none)
 
     def test_keys_in_boxes_and_rewrap(self):
         # U1: a passphrase PEM is PBKDF2 with 2048 rounds; the keys go in scrypt boxes.

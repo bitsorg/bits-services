@@ -81,6 +81,11 @@ Every file is opened first, so a wrong passphrase writes nothing. A copy of a PE
 file taken before (a backup of `secrets/`) stays as weak as it was and holds the
 same key: treat one that leaked as a leaked key.
 
+Before it is pushed, the signing key must be one of bits' `keys/*.pem` (of the
+bits checkout, `BITS_SRC`), or, for a key bits does not ship (a testbed's, a site's
+own), the one `.env`'s `BITS_SIGNING_KEY_ID16` (set by hand) or `EXPECTED_KEYID16`
+names: a wrong key file is refused, not loaded.
+
 After each proxy start (`make up` recreating it, or any restart), unlock:
 
     make unlock     # prompts for the passphrase, pushes + verifies, then checks signing end to end
