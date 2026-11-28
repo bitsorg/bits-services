@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # One-time: turn a passphrase-LESS Ed25519 signing key (PEM) into a passphrase-
-# ENCRYPTED PEM, for use with unlock-signing-key.sh. Prompts for a new passphrase
+# encrypted key (a scrypt + AES-GCM box, tools/unlocking.py), for use with
+# unlock-signing-key.sh. Prompts for a new passphrase of 20 characters or more
 # (never on argv); writes the encrypted key to secrets/ (gitignored).
 #
 #   ./tools/encrypt-signing-key.sh /secure/path/signing-key.pem
@@ -18,10 +19,13 @@ set -euo pipefail
 IN="${1:?usage: encrypt-signing-key.sh <plaintext-key.pem> [OUT]}"
 OUT="${2:-secrets/bits-sign-key.enc.pem}"
 [ -f "$IN" ] || { echo "ERROR: no such file: $IN" >&2; exit 1; }
+[ ! -e "$OUT" ] || { echo "ERROR: $OUT exists: move it away first" >&2; exit 1; }
 mkdir -p "$(dirname "$OUT")"
 
-python3 - "$IN" "$OUT" <<'PY'
-import sys, getpass
+python3 - "$IN" "$OUT" "$(dirname "$0")" <<'PY'
+import sys, getpass, json, os
+sys.path.insert(0, sys.argv[3])
+import unlocking
 from cryptography.hazmat.primitives import serialization as s
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 try:
@@ -31,13 +35,17 @@ except TypeError:
 if not isinstance(k, Ed25519PrivateKey):
     sys.exit("not an Ed25519 private key")
 p1 = getpass.getpass("New passphrase: ").encode()
-if len(p1) < 8:
-    sys.exit("passphrase too short (use >= 8 chars, ideally a long passphrase)")
+if len(p1.decode("utf-8", "replace")) < unlocking.MIN_PASSPHRASE:
+    sys.exit("passphrase too short: %d characters at least" % unlocking.MIN_PASSPHRASE)
 if p1 != getpass.getpass("Confirm passphrase: ").encode():
     sys.exit("passphrases do not match")
-enc = k.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8,
-                      s.BestAvailableEncryption(p1))
-open(sys.argv[2], "wb").write(enc)
+seed = k.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
+box = json.dumps(unlocking.seal(p1, seed, unlocking.SEED))   # before the file: no empty one left
+fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as f:
+    f.write(box)
+    f.flush()
+    os.fsync(f.fileno())
 print("wrote encrypted key ->", sys.argv[2])
 PY
 

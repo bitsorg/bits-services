@@ -7,6 +7,7 @@
     tools/unlocking.py store-build-token-key
     tools/unlocking.py restricted-sign-key
     tools/unlocking.py store-admin-token-key
+    tools/unlocking.py rewrap        # every key and the service secrets in scrypt boxes, a new passphrase if given
 
 decrypts the signing key on the host (the passphrase read from the terminal) and
 pushes the raw seed into the running security proxy's ingest socket, then reads
@@ -14,6 +15,10 @@ the loaded key's id back through its sign route. Nothing touches disk. The store
 tokens' keys, the /restricted builds' and the store admin tokens' (store-token-key,
 store-build-token-key, restricted-sign-key, store-admin-token-key: made once, same
 passphrase) go in with it.
+
+The keys are scrypt + AES-GCM boxes, as the service secrets (the files keep their
+.enc.pem names); a key still in a passphrase PEM (PBKDF2, 2048 rounds: U1) is read,
+and `rewrap` turns it into a box.
 """
 
 import base64
@@ -47,6 +52,9 @@ RESTRICTED_KEY = os.path.join(DIR, "secrets", "bits-restricted-sign-key.enc.pem"
 ADMIN_SLOT = "bits-store-admin-token-key"
 ADMIN_KEY = os.path.join(DIR, "secrets", "bits-store-admin-token-key.enc.pem")
 SECRETS_FILE = os.environ.get("SERVICE_SECRETS", os.path.join(DIR, "secrets", "service-secrets.enc"))
+KEY_FILES = (SIGN_KEY, STORE_KEY, BUILD_KEY, RESTRICTED_KEY, ADMIN_KEY)
+MIN_PASSPHRASE = 20          # a new passphrase's characters at least
+SEED = b"signing-seed/1"     # what a key's box is for (its AES-GCM associated data)
 CRED_PROXY = os.environ.get("CREDENTIALS_PROXY_SERVICE", "credentials-proxy")
 # The store writer (M8a): the store's keypair goes there, out of the backend's reach.
 WRITER = os.environ.get("STORE_WRITER_SERVICE", "store-writer")
@@ -87,13 +95,22 @@ def _compose(args, value=None, env=None):
 
 
 def decrypt_signing_seed(enc_path, passphrase):
-    """The raw Ed25519 seed of the encrypted PEM, base64."""
+    """The raw Ed25519 seed of the encrypted key (a box, or a passphrase PEM), base64."""
     from cryptography.hazmat.primitives import serialization as s
     try:
         with open(enc_path, "rb") as f:
             pem = f.read()
     except OSError:
         raise UnlockError("no encrypted key at: %s (run encrypt-signing-key.sh first)" % enc_path)
+    if pem.lstrip().startswith(b"{"):
+        try:
+            box = json.loads(pem)
+        except ValueError:
+            raise UnlockError("%s is damaged, or not one this version writes" % enc_path)
+        seed = unseal(box, passphrase, SEED, enc_path)
+        if len(seed) != 32:
+            raise UnlockError("%s does not hold an Ed25519 key" % enc_path)
+        return base64.b64encode(seed).decode()
     try:
         key = s.load_pem_private_key(pem, password=passphrase)
         raw = key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
@@ -149,8 +166,8 @@ def store_token_key(passphrase, path=STORE_KEY, sign_path=SIGN_KEY):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     decrypt_signing_seed(sign_path, passphrase)          # the signing key's passphrase
     if not os.path.isfile(path):          # written whole beside it, then linked in place
-        pem = Ed25519PrivateKey.generate().private_bytes(
-            s.Encoding.PEM, s.PrivateFormat.PKCS8, s.BestAvailableEncryption(passphrase))
+        seed = Ed25519PrivateKey.generate().private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
+        pem = json.dumps(seal(passphrase, seed, SEED)).encode()
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
         try:
             with os.fdopen(fd, "wb") as f:
@@ -218,6 +235,38 @@ def save_service_secrets(passphrase, secrets, path=SECRETS_FILE):
     """Encrypts *secrets* to *path* in one step, mode 600, its owner kept (a new file:
     its directory's), so `make secret` still reads what the host helper wrote."""
     _replace_secret(path, seal(passphrase, json.dumps(secrets, sort_keys=True).encode(), b"service-secrets/1"))
+
+
+def _opened(open_one, passphrase, new):
+    """open_one under *passphrase*, else under *new*: a rewrap that stopped half-way."""
+    try:
+        return open_one(passphrase)
+    except WrongPassphrase:
+        if new is None:
+            raise
+        return open_one(new)
+
+
+def rewrap(passphrase, new=None, keys=KEY_FILES, secrets_path=SECRETS_FILE):
+    """Every key file there is and the service secrets, written again as boxes under
+    *new* (else the same passphrase); all are opened first, so a wrong passphrase
+    writes nothing, and one already under *new* (an interrupted rewrap) is taken as it
+    is. Returns the files written."""
+    if new is not None and len(new.decode("utf-8", "replace")) < MIN_PASSPHRASE:
+        raise UnlockError("a new passphrase has at least %d characters" % MIN_PASSPHRASE)
+    with service_secrets_lock(secrets_path):     # no secret-set meanwhile, under either passphrase
+        seeds = [(p, base64.b64decode(_opened(lambda pw, p=p: decrypt_signing_seed(p, pw), passphrase, new)))
+                 for p in keys if os.path.isfile(p)]
+        if not seeds:
+            raise UnlockError("no encrypted key at: %s (run encrypt-signing-key.sh first)" % keys[0])
+        secrets = (_opened(lambda pw: load_service_secrets(pw, secrets_path), passphrase, new)
+                   if os.path.exists(secrets_path) else None)
+        to = passphrase if new is None else new
+        for path, seed in seeds:
+            _replace_secret(path, seal(to, seed, SEED))
+        if secrets is not None:
+            save_service_secrets(to, secrets, secrets_path)
+    return [p for p, _ in seeds] + ([secrets_path] if secrets is not None else [])
 
 
 def _replace_secret(path, box):
@@ -360,6 +409,21 @@ def restricted_pem(pub):
 
 
 def main(argv):
+    if argv[:1] == ["rewrap"]:
+        old = getpass.getpass("Passphrase: ").encode()
+        new = getpass.getpass("New passphrase (%d characters at least; blank: keep it): " % MIN_PASSPHRASE).encode()
+        if new and new != getpass.getpass("Confirm the new passphrase: ").encode():
+            sys.exit("the new passphrases do not match")
+        try:
+            done = rewrap(old, new or None)
+        except UnlockError as e:
+            sys.exit(str(e))
+        except OSError as e:       # written in part: the same command again finishes it
+            sys.exit("rewrap stopped (%s): run it again with the same passphrases" % e.strerror)
+        print("written as scrypt boxes: %s" % ", ".join(os.path.relpath(p, DIR) for p in done))
+        if not new and len(old) < MIN_PASSPHRASE:
+            print("the passphrase has fewer than %d characters: give a new one (make rewrap-keys)" % MIN_PASSPHRASE)
+        return
     if argv[:1] == ["restricted-sign-key"]:
         try:
             pub = store_token_key(getpass.getpass("Signing key passphrase: ").encode(), RESTRICTED_KEY)

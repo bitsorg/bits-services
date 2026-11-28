@@ -6,7 +6,7 @@
 COMPOSE ?= docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help init config build audit-token up down ps status logs unlock secret store-token-key store-build-token-key restricted-sign-key store-admin-token-key credentials-check helper-unit helper-install admin-install admin-up admin-code admin-reset store-up store-gc store-gc-plan store-gc-apply test clean monitoring monitoring-check vmauth-check
+.PHONY: help init config build audit-token up down ps status logs unlock secret store-token-key store-build-token-key restricted-sign-key store-admin-token-key rewrap-keys credentials-check helper-unit helper-install admin-install admin-up admin-code admin-reset store-up store-gc store-gc-plan store-gc-apply test clean monitoring monitoring-check vmauth-check
 
 # The monitoring stack (Phase 4), started on its own by `make monitoring`.
 MON_SERVICES := victoriametrics victorialogs vmauth vmagent cadvisor node-exporter vm-cors runner-sd
@@ -90,6 +90,9 @@ restricted-sign-key:  ## The key bits-store signs /restricted builds with, as st
 
 store-admin-token-key:  ## The key of bits-store's admin tokens (the console's Store page), as store-token-key
 	python3 tools/unlocking.py store-admin-token-key
+
+rewrap-keys:  ## Re-encrypt the keys and service secrets as scrypt boxes; optionally under a new passphrase
+	python3 tools/unlocking.py rewrap
 
 store-up:  ## Build and start bits-store and its TLS proxy (DEPLOYMENT.md, "The store service"), wait until healthy
 	$(COMPOSE) --profile bits-store up -d --build --wait bits-store bits-store-proxy

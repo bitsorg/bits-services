@@ -74,6 +74,51 @@ class UnlockingTest(unittest.TestCase):
         raw = key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
         self.assertEqual(value, base64.b64encode(raw).decode())
 
+    def test_keys_in_boxes_and_rewrap(self):
+        # U1: a passphrase PEM is PBKDF2 with 2048 rounds; the keys go in scrypt boxes.
+        import base64
+        path, key = self.key()                                           # an old-style PEM
+        store = os.path.join(self.tmp.name, "store.enc.pem")
+        ul.store_token_key(b"test-pass", store, path)
+        self.assertEqual({k: v for k, v in json.load(open(store)).items() if k in ul.BOX}, ul.BOX)
+        secrets = os.path.join(self.tmp.name, "service-secrets.enc")
+        ul.save_service_secrets(b"test-pass", {"gitlab-read": "glpat-r"}, secrets)
+        keys = (path, store, os.path.join(self.tmp.name, "absent.enc.pem"))
+        before = {p: open(p).read() for p in (path, store, secrets)}
+        for bad in ((b"wrong-pass", None), (b"test-pass", b"too-short")):
+            with self.assertRaises(ul.UnlockError):
+                ul.rewrap(*bad, keys=keys, secrets_path=secrets)
+        self.assertEqual({p: open(p).read() for p in before}, before)   # nothing written
+        new = b"a-new-passphrase-of-25-ch"
+        held = []
+        real_lock = ul.service_secrets_lock
+
+        @contextlib.contextmanager
+        def watched(p):
+            with real_lock(p):
+                held.append(p)
+                yield
+                held.remove(p)
+        with mock.patch.object(ul, "service_secrets_lock", watched), \
+                mock.patch.object(ul, "_replace_secret", lambda p, box, real=ul._replace_secret: (
+                    self.assertEqual(held, [secrets]), real(p, box))[1]):
+            self.assertEqual(ul.rewrap(b"test-pass", new, keys, secrets), [path, store, secrets])
+        raw = key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
+        self.assertEqual(base64.b64decode(ul.decrypt_signing_seed(path, new)), raw)
+        self.assertTrue(open(path).read().startswith("{"))
+        self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
+        self.assertEqual(ul.load_service_secrets(new, secrets), {"gitlab-read": "glpat-r"})
+        with self.assertRaises(ul.WrongPassphrase):
+            ul.decrypt_signing_seed(store, b"test-pass")
+        # one stopped half-way (a write failed): the same command finishes it
+        newer = b"another-passphrase-of-25c"
+        ul._replace_secret(store, ul.seal(newer, base64.b64decode(ul.decrypt_signing_seed(store, new)), ul.SEED))
+        with self.assertRaises(ul.WrongPassphrase):                     # mixed, and no new one given
+            ul.rewrap(new, None, keys, secrets)
+        self.assertEqual(len(ul.rewrap(new, newer, keys, secrets)), 3)
+        self.assertEqual(len(ul.decrypt_signing_seed(path, newer)), 44)
+        self.assertEqual(ul.load_service_secrets(newer, secrets), {"gitlab-read": "glpat-r"})
+
     def test_the_store_tokens_key(self):
         import base64
         path, _ = self.key()

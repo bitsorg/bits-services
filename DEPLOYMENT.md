@@ -58,16 +58,28 @@ in one directory), and only after `make build` (the group must exist in the imag
 The signing key is **held in memory only**. It is never written to disk (not even
 encrypted), never baked into an image, and is **not persisted** — a container
 restart empties the slot, so you re-unlock. The at-rest artifact is a
-**passphrase-encrypted PEM on the host** (`secrets/`, gitignored); the container
+**passphrase-encrypted key file on the host** (`secrets/`, gitignored); the container
 receives only the in-memory seed, and the passphrase is entered on the host and
 never reaches the container.
 
 One-time, to encrypt the passphrase-less key:
 
     ./tools/encrypt-signing-key.sh /secure/path/signing-key.pem
-    # prompts for a new passphrase -> secrets/bits-sign-key.enc.pem (chmod 600)
+    # prompts for a new passphrase (20 characters at least) -> secrets/bits-sign-key.enc.pem (chmod 600)
     # then: passphrase -> password manager; keep an OFFLINE backup of the plaintext
     # (§9a); securely delete the plaintext:  shred -u <plaintext.pem>
+
+Every key under the passphrase (the signing key, the store tokens', the restricted
+builds' and the admin tokens' keys) and the service secrets are scrypt + AES-GCM
+boxes; the key files keep their `.enc.pem` names. A key written before is a
+passphrase PEM, whose PBKDF2 has 2048 rounds: a copy of it is guessed offline fast.
+Turn them all into boxes once, with a new passphrase of 20 characters or more:
+
+    make rewrap-keys    # the current passphrase, then the new one (blank: keep it)
+
+Every file is opened first, so a wrong passphrase writes nothing. A copy of a PEM
+file taken before (a backup of `secrets/`) stays as weak as it was and holds the
+same key: treat one that leaked as a leaked key.
 
 After each proxy start (`make up` recreating it, or any restart), unlock:
 
