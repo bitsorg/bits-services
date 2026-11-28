@@ -170,32 +170,58 @@ def _scrypt(passphrase, salt, n=2 ** 15, r=8, p=1):
     return Scrypt(salt=salt, length=32, n=n, r=r, p=p).derive(passphrase)
 
 
+# Every secret under the passphrase: scrypt and AES-256-GCM, the purpose bound as AD.
+BOX = {"v": 1, "kdf": "scrypt", "n": 2 ** 15, "r": 8, "p": 1}
+
+
+def seal(passphrase, plain, purpose):
+    """*plain* (bytes) in a box this module opens, as a dict."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    salt, nonce = os.urandom(16), os.urandom(12)
+    ct = AESGCM(_scrypt(passphrase, salt)).encrypt(nonce, plain, purpose)
+    return dict(BOX, salt=base64.b64encode(salt).decode(), nonce=base64.b64encode(nonce).decode(),
+                ct=base64.b64encode(ct).decode())
+
+
+def unseal(box, passphrase, purpose, what):
+    """The plain bytes of *box*. Only the parameters seal writes are taken (U4): a damaged
+    or odd file is an UnlockError, not a wrong passphrase, so the lockout does not count it."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    try:
+        if not isinstance(box, dict) or any(box.get(k) != v for k, v in BOX.items()):
+            raise ValueError
+        salt, nonce, ct = (base64.b64decode(box[k], validate=True) for k in ("salt", "nonce", "ct"))
+        if len(salt) != 16 or len(nonce) != 12 or len(ct) < 16:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise UnlockError("%s is damaged, or not one this version writes" % what)
+    try:
+        return AESGCM(_scrypt(passphrase, salt)).decrypt(nonce, ct, purpose)
+    except InvalidTag:
+        raise WrongPassphrase("wrong passphrase for %s" % what)
+
+
 def load_service_secrets(passphrase, path=SECRETS_FILE):
     """The service secrets ({slot: value}); {} when there is no file yet."""
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     if not os.path.exists(path):
         return {}
-    with open(path) as f:
-        box = json.load(f)
-    salt, nonce = base64.b64decode(box["salt"]), base64.b64decode(box["nonce"])
     try:
-        plain = AESGCM(_scrypt(passphrase, salt, box["n"], box["r"], box["p"])).decrypt(
-            nonce, base64.b64decode(box["ct"]), b"service-secrets/1")
-    except Exception:
-        raise WrongPassphrase("wrong passphrase, or %s is damaged" % path)
-    return json.loads(plain)
+        with open(path) as f:
+            box = json.load(f)
+    except ValueError:
+        raise UnlockError("%s is damaged, or not one this version writes" % path)
+    return json.loads(unseal(box, passphrase, b"service-secrets/1", path))
 
 
 def save_service_secrets(passphrase, secrets, path=SECRETS_FILE):
     """Encrypts *secrets* to *path* in one step, mode 600, its owner kept (a new file:
     its directory's), so `make secret` still reads what the host helper wrote."""
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    salt, nonce = os.urandom(16), os.urandom(12)
-    ct = AESGCM(_scrypt(passphrase, salt)).encrypt(
-        nonce, json.dumps(secrets, sort_keys=True).encode(), b"service-secrets/1")
-    box = {"v": 1, "kdf": "scrypt", "n": 2 ** 15, "r": 8, "p": 1,
-           "salt": base64.b64encode(salt).decode(), "nonce": base64.b64encode(nonce).decode(),
-           "ct": base64.b64encode(ct).decode()}
+    _replace_secret(path, seal(passphrase, json.dumps(secrets, sort_keys=True).encode(), b"service-secrets/1"))
+
+
+def _replace_secret(path, box):
+    """*box* as JSON at *path*, replaced in one step, mode 600, its owner kept."""
     directory = os.path.dirname(os.path.abspath(path))
     if not os.path.isdir(directory):
         os.makedirs(directory, mode=0o700)
@@ -203,7 +229,7 @@ def save_service_secrets(passphrase, secrets, path=SECRETS_FILE):
         if os.getuid() == 0:  # the host helper: the checkout's owner, not root
             os.chown(directory, parent.st_uid, parent.st_gid)
     st = os.lstat(path) if os.path.lexists(path) else os.stat(directory)
-    fd, tmp = tempfile.mkstemp(prefix=".service-secrets.", dir=directory)
+    fd, tmp = tempfile.mkstemp(prefix=".%s." % os.path.basename(path), dir=directory)
     try:
         with os.fdopen(fd, "w") as f:
             os.fchmod(fd, 0o600)

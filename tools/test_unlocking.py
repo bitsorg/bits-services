@@ -4,6 +4,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import sys
 import tempfile
@@ -287,6 +288,13 @@ class RealPassphraseTest(unittest.TestCase):
             ss.save(b"right-pass", {"a": "b"})
             with self.assertRaises(ul.WrongPassphrase):
                 ul.load_service_secrets(b"wrong-pass", ss.FILE)
+            box = json.load(open(ss.FILE))
+            for damaged in (dict(box, n=2 ** 40), dict(box, salt="!"), dict(box, ct="AAAA"), {"v": 1}, "[]"):    # U4
+                with open(ss.FILE, "w") as f:
+                    f.write(damaged if isinstance(damaged, str) else json.dumps(damaged))
+                with self.assertRaises(ul.UnlockError) as e:
+                    ul.load_service_secrets(b"right-pass", ss.FILE)
+                self.assertNotIsInstance(e.exception, ul.WrongPassphrase, damaged)
             with self.assertRaises(ul.UnlockError) as e:
                 ul.decrypt_signing_seed(os.path.join(d, "missing.pem"), b"x")
             self.assertNotIsInstance(e.exception, ul.WrongPassphrase)
