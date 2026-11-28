@@ -122,6 +122,19 @@ class SiteProfileTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 sp.parse_env(bad)
 
+    def test_shell_env_is_taken_literally(self):
+        # What the scripts eval: every value quoted, nothing in it run; bash reads it back.
+        said = []
+        text = ('A="x `id`"\nB=\'$(id)\'\nexport C=plain # c\nbad-key=1\nD="$(id)"\n'
+                'E="it\'s"\nH=\'a"b\'\nPATH=/evil\nF=~/certs\nG="~/q"\n')
+        out = sp.shell_env(text, said.append)
+        got = subprocess.run(["bash", "-c", out + 'printf "%s|" "$A" "$B" "$C" "$D" "$E" "$H" "$F" "$G" "$PATH"'],
+                             capture_output=True, text=True, check=True).stdout.split("|")
+        self.assertEqual(got[:8], ["x `id`", "$(id)", "plain", "$(id)", "it's", 'a"b',
+                                   os.path.expanduser("~/certs"), "~/q"])
+        self.assertNotEqual(got[8], "/evil")
+        self.assertEqual(len(said), 3)                    # D expands; bad-key, PATH not read
+
     def test_render_refuses_quote_and_line_break(self):
         for value in ("it's", "a\nB=c", "a\rb"):
             with self.assertRaises(ValueError):

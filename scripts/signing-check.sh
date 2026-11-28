@@ -14,7 +14,7 @@
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR"
-[[ -f .env ]] && { set -a; source .env; set +a; }   # generated, single-quoted → safe
+[[ -f .env ]] && { _env="$(python3 tools/site_profile.py shell-env .env)" || exit 1; eval "$_env"; }   # as data: nothing in a value runs
 SVC=bits-console-backend
 [[ "${BITS_ORCH_OWNS_SET:-}" =~ ^(1|true|yes)$ ]] && SVC=bits-orchestrator
 WAIT=0

@@ -151,6 +151,24 @@ class SetupShTest(unittest.TestCase):
             self.assertIn("compose would expand $ or \\ in BITS_CATALOG_OWNERS", r.stderr)
             self.assertNotIn("gh$$p", r.stdout + r.stderr)
 
+    def test_a_value_is_never_run(self):
+        # .env is read as data. NEGATIVE CONTROL: source it again and both files appear.
+        with tempfile.TemporaryDirectory() as tree:
+            self.run_setup(tree)
+            with open(os.path.join(tree, ".env"), "a") as f:
+                f.write('BITS_CATALOG_OWNERS="`touch ran-backtick`"\n')
+            text = self.run_setup(tree)                        # compose takes ` literally
+            self.assertIn("BITS_CATALOG_OWNERS", text)
+            with open(os.path.join(tree, ".env"), "a") as f:   # a secret is kept as written
+                f.write('BITS_GITHUB_TOKEN="$(touch ran-secret)"\n')
+            self.assertIn('BITS_GITHUB_TOKEN="$(touch ran-secret)"', self.run_setup(tree))
+            with open(os.path.join(tree, ".env"), "a") as f:
+                f.write('BITS_CATALOG_TTL="$(touch ran-dollar)"\n')
+            r = self.run_setup(tree, check=False)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("compose would expand $ or \\ in BITS_CATALOG_TTL", r.stderr)
+            self.assertEqual(glob.glob(os.path.join(tree, "ran-*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

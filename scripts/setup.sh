@@ -21,12 +21,12 @@ warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 
 ENV_FILE="$DIR/.env"
 
-# Load existing .env so a re-run reuses previously entered values. The file is
-# machine-generated with quoted values, so sourcing is safe.
+# Load existing .env so a re-run reuses previously entered values: read as data by
+# site_profile.py (a value is taken literally, nothing in it runs), never sourced.
 if [[ -f "$ENV_FILE" ]]; then
   info "Loading existing .env — press Enter to keep each shown value."
-  set -a; # shellcheck disable=SC1090
-  source "$ENV_FILE"; set +a
+  _env="$(python3 "$DIR/tools/site_profile.py" shell-env "$ENV_FILE")" || exit 1
+  eval "$_env"; unset _env
 fi
 
 # _ask VAR "label" "default": prompt, defaulting to the current value (from .env)

@@ -8,7 +8,7 @@
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR"
-[[ -f .env ]] && { set -a; source .env; set +a; }   # generated, single-quoted → safe
+[[ -f .env ]] && { _env="$(python3 tools/site_profile.py shell-env .env)" || exit 1; eval "$_env"; }   # as data: nothing in a value runs
 
 echo "── containers ──"
 docker compose ps 2>/dev/null || echo "  (docker compose not available / stack not created)"

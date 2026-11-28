@@ -10,7 +10,7 @@
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR"
-[[ -f .env ]] && { set -a; source .env; set +a; }   # generated, quoted → safe
+[[ -f .env ]] && { _env="$(python3 tools/site_profile.py shell-env .env)" || exit 1; eval "$_env"; }   # as data: nothing in a value runs
 
 PASS=0; FAIL=0
 ok() { echo "  [ OK ] $*"; PASS=$((PASS+1)); }
