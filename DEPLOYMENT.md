@@ -289,7 +289,7 @@ on the runners and with the users that reads the store marker.
    architecture of the set is re-signed once (`MANIFESTS/common-manifest-<arch>.json`
    with a `sequence`; then every ten days, well inside its 30-day expiry); each
    certification lands as an `orchestrator: certified set version N` commit in
-   bits-manifests; `POST /sign/preapproved` answers 410.
+   bits-manifests.
 5. Remove `trust_manifest_prefix` from testbed.bits' `defaults-testbed.sh` and,
    once no node reads it, the store's `CANARY/` manifests: they are no longer
    re-signed, and ahead of `MANIFESTS/` they would hide the current ones.

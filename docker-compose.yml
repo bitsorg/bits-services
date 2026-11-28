@@ -249,7 +249,6 @@ services:
       BITS_WEBAUTHN_CREDENTIALS: "${BITS_WEBAUTHN_CREDENTIALS:-/data/creds.json}"
       BITS_WEBAUTHN_REQUIRE_UV: "${BITS_WEBAUTHN_REQUIRE_UV:-1}"
       BITS_ENROLLMENT_AUTHORITY: "${BITS_ENROLLMENT_AUTHORITY:-1}"
-      BITS_WEBAUTHN_REQUIRED: "${BITS_WEBAUTHN_REQUIRED:-0}"
       # Store tokens (DEPLOYMENT.md, "Store tokens"): signed by the security proxy's
       # route; off until the route, key id, issuer and audience are set.
       BITS_STORE_TOKEN_SIGN_ROUTE: "${BITS_STORE_TOKEN_SIGN_ROUTE:-}"
@@ -285,13 +284,12 @@ services:
       BITS_S3_ENDPOINT_URL: "${BITS_S3_ENDPOINT_URL:-}"
       BITS_ORCH_S3_REGION: "${BITS_ORCH_S3_REGION:-us-east-1}"
       # Audience of the CI ID tokens build jobs send with their hints (/ops/ci/*),
-      # distinct from BITS_OIDC_CI_AUDIENCE so a hint token cannot sign.
+      # distinct from BITS_OIDC_CI_AUDIENCE, so a hint token is good for nothing else.
       BITS_ORCH_CI_AUDIENCE: "${BITS_ORCH_CI_AUDIENCE:-bits-orchestrator}"
-      # CI identity (optional; for automated signing later).
+      # CI identity: where GitLab ID tokens are verified.
       BITS_OIDC_ISSUER: "${BITS_OIDC_ISSUER:-}"
       BITS_OIDC_CI_AUDIENCE: "${BITS_OIDC_CI_AUDIENCE:-}"
       BITS_OIDC_JWKS_URL: "${BITS_OIDC_JWKS_URL:-}"
-      BITS_CI_SIGNERS: "${BITS_CI_SIGNERS:-}"
       # Phase 2: backend-as-OIDC-client login + its own session (browser holds no
       # GitLab token). Confidential client (secret); reuses OIDC_ISSUER/JWKS_URL above.
       BITS_OIDC_LOGIN_CLIENT_ID: "${BITS_OIDC_LOGIN_CLIENT_ID:-}"
