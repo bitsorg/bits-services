@@ -571,6 +571,11 @@ the volumes' S3 keys, and a key in `"keys"` only as the
 store-token signer's own for that role (the helper asks the signer); bindings,
 volumes, fetching, tokens and any other key are edited by hand.
 
+The signer's passphrase (Unlock, a stored copy under a key, the service secrets)
+goes from the browser through the SSH tunnel to bits-admin and on to the helper,
+in clear inside them: both see it in memory for the length of the request, and are
+inside the signing trust boundary with the signer itself.
+
 bits-store (v0.2.0 or newer: older releases refuse `-data`) keeps an index of what
 each bucket holds in the `bits-store-data` volume: each write through it adds its
 object, and it lists each bucket against the index at start when new, then daily
