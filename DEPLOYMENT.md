@@ -280,7 +280,10 @@ only append through its API). Once:
 The worker sends the whole chain, then follows it. Check it with
 `docker compose exec bits-orchestrator python3 -m console_backend.orch.outside verify`.
 On this host it guards against a rewritten or wrongly restored database, not
-against someone with root here. To move it to cvmfs-bits-01 later: run
+against someone with root here. The database is written with `synchronous=NORMAL`:
+a power loss can lose its last transactions, and the outside copy is then ahead.
+The worker then refuses to start until someone runs `outside recover` (the
+backend README), which appends the events it lost. To move it to cvmfs-bits-01 later: run
 `audit-log/` there (see its README), copy `events.jsonl` over, and set
 `BITS_ORCH_AUDIT_URL` and `BITS_ORCH_AUDIT_TOKEN` in `.env`.
 
