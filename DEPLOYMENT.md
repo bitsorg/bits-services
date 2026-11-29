@@ -312,7 +312,9 @@ Before the switch: the M8a gate, and a bits on the runners and with the users th
    nobody may merge or force-push (the mirror is then the only writer).
 2. In bits-manifests, the CI/CD variable `BITS_ORCHESTRATOR_OWNS_SET=true`, *not*
    Protected (merge-request pipelines must see it): the sign job stops, and
-   certification merge requests are refused.
+   certification merge requests are refused. Once the switch holds, bits-manifests'
+   commit "CI: the certification jobs are gone" removes those jobs (its CI then
+   only refuses a merge request), and the variable gates nothing.
 3. In `.env`: `BITS_ORCH_OWNS_SET=1` and `BACKEND_SIGNER_SOCKETS=retired-signer-sockets`
    (the backend then cannot reach the signer at all). Then
    `docker compose up -d bits-console-backend bits-orchestrator`.
@@ -326,7 +328,8 @@ Before the switch: the M8a gate, and a bits on the runners and with the users th
    re-signed, and ahead of `MANIFESTS/` they would hide the current ones.
 
 Going back: remove `BITS_ORCH_OWNS_SET` and `BACKEND_SIGNER_SOCKETS` from `.env`,
-recreate the two services, delete the CI/CD variable, and let `main` take merges
+recreate the two services, revert bits-manifests' "CI: the certification jobs are
+gone" (if it was applied), delete the CI/CD variable, and let `main` take merges
 again (step 1's protection); bits-manifests holds
 the same set (the mirror), so its next pipeline signs what the worker last had.
 Then remove the store's marker, which tells bits to leave certification to the
