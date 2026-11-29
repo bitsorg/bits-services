@@ -574,7 +574,14 @@ volumes, fetching, tokens and any other key are edited by hand.
 The signer's passphrase (Unlock, a stored copy under a key, the service secrets)
 goes from the browser through the SSH tunnel to bits-admin and on to the helper,
 in clear inside them: both see it in memory for the length of the request, and are
-inside the signing trust boundary with the signer itself.
+inside the signing trust boundary with the signer itself. One passphrase opens
+everything: the manifest signing key, the store-token keys, the restricted builds' key
+and every service secret (the GitLab tokens, the store's S3 keys). The boundary is
+then bits-admin, the helper, and whoever can read `secrets/` and knows the passphrase.
+The helper runs `docker compose` as root in this checkout: whoever can write
+`docker-compose.yml` or `.env` here is root on the host. The checkout's owner (who
+also owns the secret files the helper writes) is trusted that far: make it one
+account, not a group.
 
 bits-store (v0.2.0 or newer: older releases refuse `-data`) keeps an index of what
 each bucket holds in the `bits-store-data` volume: each write through it adds its
@@ -721,7 +728,10 @@ nothing else. An older bits-store refuses a configuration with an `admin` key:
 3. In `.env`: `BITS_STORE_ADMIN_URL=http://bits-store-admin:8099` (its admin
    listener, bound to its address on the internal `store-admin-net`, which only the
    backend and the orchestrator share) and
-   `BITS_STORE_ADMIN_TOKEN_SIGN_ROUTE=bits-store-admin-token-sign`; then `make
+   `BITS_STORE_ADMIN_TOKEN_SIGN_ROUTE=bits-store-admin-token-sign` (not
+   `BITS_STORE_ADMIN_TOKEN_KEY`, the key's seed in the backend's own environment: for
+   development only, the web-facing process would then hold the key that can delete
+   from the store); then `make
    store-up` and `docker compose up -d bits-console-backend bits-orchestrator`. Until
    both are set the console has no Store page, and the store's problems (from
    v0.8.6: its warnings and errors) are not read: the orchestrator reads them every 5
