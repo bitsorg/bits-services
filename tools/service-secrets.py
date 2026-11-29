@@ -63,8 +63,8 @@ def save(passphrase, secrets):
 def passphrase(new=False):
     p = getpass.getpass("Service-secrets passphrase: ").encode()
     if new and not os.path.exists(FILE):
-        if len(p) < 8:
-            sys.exit("passphrase too short (use >= 8 characters)")
+        if len(p.decode("utf-8", "replace")) < unlocking.MIN_PASSPHRASE:
+            sys.exit("passphrase too short: %d characters at least" % unlocking.MIN_PASSPHRASE)
         if p != getpass.getpass("Confirm passphrase: ").encode():
             sys.exit("passphrases do not match")
     return p

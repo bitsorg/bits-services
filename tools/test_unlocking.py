@@ -393,6 +393,17 @@ class RealPassphraseTest(unittest.TestCase):
                     ul.decrypt_signing_seed(path, b"right")
                 self.assertNotIsInstance(e.exception, ul.WrongPassphrase, what)
 
+    def test_a_new_secrets_file_takes_a_long_passphrase(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ss, "FILE", os.path.join(d, "new.enc")):
+            with mock.patch.object(ss.getpass, "getpass", lambda prompt: "eight-ch"), \
+                    self.assertRaisesRegex(SystemExit, "20 characters at least"):
+                ss.passphrase(new=True)
+            with mock.patch.object(ss.getpass, "getpass", lambda prompt: "a" * 20):
+                self.assertEqual(ss.passphrase(new=True), b"a" * 20)
+            open(ss.FILE, "w").close()                   # an existing file keeps its passphrase
+            with mock.patch.object(ss.getpass, "getpass", lambda prompt: "eight-ch"):
+                self.assertEqual(ss.passphrase(new=True), b"eight-ch")
+
     def test_push_error_keeps_the_detail_apart(self):
         real = ul._compose
         ul._compose = lambda args, value=None: (1, "", "error: bad value " + (value or ""))
