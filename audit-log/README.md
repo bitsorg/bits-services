@@ -68,7 +68,8 @@ rewrite); `outside clear --by <user>` then lets the worker send again.
     GET  /v1/events?after=&limit=                   read or write token
     GET  /healthz, /metrics                         no token
 
-`AUDIT_READ_TOKEN` (optional) is a token that can read but not write.
+`AUDIT_READ_TOKEN` (optional) is a token that can read but not write. `/healthz` and
+`/metrics` need none: the head's sequence number is public to whoever reaches the port.
 
 Further chains, such as bits-admin's, are kept the same way in a file of their own,
 `chain-<name>.jsonl`, under `/v1/chains/<name>/events` and `/v1/chains/<name>/head`. Name
