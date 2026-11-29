@@ -287,15 +287,22 @@ build, decertify and withdrawals take BOMs out), writes the production
 manifests (`MANIFESTS/common-manifest-<arch>.json`, numbered), puts
 `MANIFESTS/orchestrator.json` in the store, and commits every version of the set
 to bits-manifests (the mirror). The bits-manifests CI no longer signs or merges,
-and the backend's `/sign*` routes answer 410. Before it: the M8a gate, and a bits
-on the runners and with the users that reads the store marker.
+and the backend's `/sign*` routes answer 410. bits-manifests stays as the
+account of the certified set: every change to it is a commit there, a backup copy
+of all the manifests that cannot be easily altered (its `main` takes only the mirror
+bot's pushes, and git keeps every earlier version). It is as safe as the mirror
+token, which as Maintainer could unprotect `main`: keep force-push off there. Keep
+it: with the outside audit copy it is what `outside recover --mirror` restores the
+set from.
+
+Before the switch: the M8a gate, and a bits on the runners and with the users that reads the store marker.
 
 1. The mirror's credential: a bits-manifests project access token (Maintainer,
    `api`) that may push to `main`. `tools/service-secrets.py set gitlab-mirror`,
    add the `gitlab-mirror` route of `security-proxy/store-writer.sample.json` to the
    store writer's `config.json` (only the worker reaches it), then `make unlock`.
    In bits-manifests, protect `main` so that only that token's bot may push and
-   nobody may merge (the mirror is then the only writer).
+   nobody may merge or force-push (the mirror is then the only writer).
 2. In bits-manifests, the CI/CD variable `BITS_ORCHESTRATOR_OWNS_SET=true`, *not*
    Protected (merge-request pipelines must see it): the sign job stops, and
    certification merge requests are refused.
@@ -312,7 +319,8 @@ on the runners and with the users that reads the store marker.
    re-signed, and ahead of `MANIFESTS/` they would hide the current ones.
 
 Going back: remove `BITS_ORCH_OWNS_SET` and `BACKEND_SIGNER_SOCKETS` from `.env`,
-recreate the two services, and delete the CI/CD variable; bits-manifests holds
+recreate the two services, delete the CI/CD variable, and let `main` take merges
+again (step 1's protection); bits-manifests holds
 the same set (the mirror), so its next pipeline signs what the worker last had.
 Then remove the store's marker, which tells bits to leave certification to the
 worker (`bits certify` would open no merge request, `bits sign` would refuse):
