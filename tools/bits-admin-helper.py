@@ -57,6 +57,8 @@ GID = int(os.environ.get("BITS_ADMIN_HELPER_GID", "10004"))  # the one bits-admi
 MAX_REQUEST = 262144  # a settings plan carries the changed values, or a site-profile.yaml
 TIMEOUT = 15
 FAILURES, WINDOW = 5, 600  # wrong passphrases allowed per window (seconds)
+# Their times (monotonic: since boot, as /run's life), so that a restart gives no more tries.
+FAILURES_FILE = os.environ.get("BITS_ADMIN_HELPER_FAILURES", "/run/bits-admin-helper/failures")
 HOSTS_TTL = 30  # seconds a hosts answer is reused
 OPS = ("status", "hosts", "check", "settings", "settings-plan", "settings-apply", "store", "store-plan",
        "store-apply", "check-signer-passphrase",
@@ -98,7 +100,7 @@ def signer_state():
 class Helper:
     """The requests; the unlocking functions are passed in so tests can fake them."""
 
-    def __init__(self, ops=None, now=time.monotonic):
+    def __init__(self, ops=None, now=time.monotonic, failures_file=None):
         self.ops = ops or {"health": compose_health, "signer": signer_state,
                            "hosts": lambda: dict(site_hosts.collect(unlocking._compose, compose_health()),
                                                  up=site_hosts.scrape_up()),
@@ -115,6 +117,24 @@ class Helper:
                            "lock": unlocking.service_secrets_lock,
                            "push": unlocking.push_service_secrets}
         self.now, self.failures, self.hosts, self.checked = now, collections.deque(), None, None
+        self.failures_file = failures_file
+        try:
+            with open(failures_file or os.devnull) as f:
+                now = self.now()     # a time after now: from before a reboot, kept elsewhere
+                self.failures.extend(sorted(t for t in map(float, f.read().split()) if t <= now))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            log("the failed attempts in %s: %s; starting from none" % (failures_file, type(e).__name__))
+
+    def _failed(self):
+        self.failures.append(self.now())
+        if self.failures_file:
+            tmp = self.failures_file + ".new"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write("".join("%r\n" % t for t in self.failures))
+            os.replace(tmp, self.failures_file)
 
     def _locked_out(self):
         while self.failures and self.now() - self.failures[0] > WINDOW:
@@ -205,7 +225,7 @@ class Helper:
             return {"ok": True, "pushed": pushed}
         except unlocking.UnlockError as e:  # its message names a step, never a value
             if isinstance(e, unlocking.WrongPassphrase):
-                self.failures.append(self.now())
+                self._failed()
             return {"ok": False, "error": str(e)}
 
 
@@ -281,7 +301,7 @@ def socket_gid():
 
 
 def serve(path=SOCKET, gid=GID, helper=None, ready=None):
-    helper = helper or Helper()
+    helper = helper or Helper(failures_file=FAILURES_FILE)
     if os.path.lexists(path):
         os.unlink(path)  # left by a previous run
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

@@ -226,6 +226,24 @@ class HelperTest(unittest.TestCase):
         self.assertIn("too many wrong passphrases", check("right-pass-9")["error"])
         self.assertEqual(len(self.fakes.calls), tried)  # refused before decrypting
 
+    def test_a_restart_gives_no_more_tries(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "failures")
+            self.t[0] = 5000.0                                      # since boot
+            h = helper.Helper(self.fakes.ops(), now=lambda: self.t[0], failures_file=f)
+            for _ in range(helper.FAILURES):
+                h.handle({"op": "check-signer-passphrase", "passphrase": "wrong-pass-7"})
+            self.assertEqual(oct(os.stat(f).st_mode & 0o777), "0o600")
+            again = helper.Helper(self.fakes.ops(), now=lambda: self.t[0], failures_file=f)
+            self.assertIn("too many wrong passphrases", again.handle(
+                {"op": "check-signer-passphrase", "passphrase": "right-pass-9"})["error"])
+            self.t[0] += helper.WINDOW + 1
+            self.assertEqual(again.handle({"op": "check-signer-passphrase", "passphrase": "right-pass-9"}),
+                             {"ok": True})
+            self.t[0] = 10.0                                        # rebooted, the file kept
+            booted = helper.Helper(self.fakes.ops(), now=lambda: self.t[0], failures_file=f)
+            self.assertEqual(len(booted.failures), 0)
+
     def test_check_decrypts_the_real_key_file(self):
         from cryptography.hazmat.primitives import serialization as s
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
