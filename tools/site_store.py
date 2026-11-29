@@ -209,8 +209,14 @@ def _proposed(config, credentials, current, old_text):
 def _check(text, creds, names):
     """bits-store -check on the proposed config.json with the proposed keys (passed in
     the environment, never in arguments; *names* no longer set are passed empty)."""
-    # beside config.json: docker sees it (the helper's /tmp is private), the store ignores it
-    tmp = tempfile.mkdtemp(prefix="check-", dir=os.path.dirname(config_path()))
+    # beside config.json: docker sees it (the helper's /tmp is private), the store ignores it;
+    # one left by a helper that died is removed first (the helper checks one at a time)
+    top = os.path.dirname(config_path())
+    for old in os.listdir(top):
+        if old.startswith("check-") and os.path.isdir(os.path.join(top, old)) \
+                and not os.path.islink(os.path.join(top, old)):
+            shutil.rmtree(os.path.join(top, old), ignore_errors=True)
+    tmp = tempfile.mkdtemp(prefix="check-", dir=top)
     try:
         os.chmod(tmp, 0o755)
         fd = os.open(os.path.join(tmp, "config.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)

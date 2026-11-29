@@ -136,6 +136,13 @@ class SiteStoreTest(unittest.TestCase):
         self.assertEqual(ss._credentials(), {"BITS_STORE_V_AK": 'a"b', "BITS_STORE_V_SK": "plain",
                                              "BITS_STORE_W_AK": "lit #x", "BITS_STORE_W_SK": "spaced"})
 
+    def test_a_check_left_behind_is_removed(self):
+        top = os.path.dirname(self.cfg)
+        os.makedirs(os.path.join(top, "check-old1"))
+        open(os.path.join(top, "check-file"), "w").close()        # not a directory: kept
+        ss.plan(CONFIG, {"BITS_STORE_V_AK": "a", "BITS_STORE_V_SK": "s"})
+        self.assertEqual(sorted(n for n in os.listdir(top) if n.startswith("check-")), ["check-file"])
+
     def test_the_config_directory_stays_in_the_checkout(self):
         for d in ("/etc", "../elsewhere"):
             with mock.patch.object(ss.unlocking, "_env_file", lambda: {"BITS_STORE_CONFIG_DIR": d}):
