@@ -279,7 +279,7 @@ class UnlockingTest(unittest.TestCase):
         path, _ = self.key()
         with self.assertRaises(ul.UnlockError) as e:
             ul.unlock_signer(b"wrong", path)
-        self.assertEqual(str(e.exception), "wrong passphrase, or not an encrypted Ed25519 key")
+        self.assertEqual(str(e.exception), "wrong passphrase for %s" % path)
         self.assertEqual(self.fake.calls, [])
 
     def test_service_secrets_round_trip_and_push(self):
@@ -380,6 +380,18 @@ class RealPassphraseTest(unittest.TestCase):
             with self.assertRaises(ul.UnlockError) as e:
                 ul.decrypt_signing_seed(os.path.join(d, "missing.pem"), b"x")
             self.assertNotIsInstance(e.exception, ul.WrongPassphrase)
+            from cryptography.hazmat.primitives.asymmetric import ec
+            for what, pem in (
+                    ("not encrypted", Ed25519PrivateKey.generate().private_bytes(
+                        s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption())),
+                    ("not Ed25519", ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                        s.Encoding.PEM, s.PrivateFormat.PKCS8, s.BestAvailableEncryption(b"right"))),
+                    ("not a key", b"hello\n")):
+                with open(path, "wb") as f:
+                    f.write(pem)
+                with self.assertRaises(ul.UnlockError, msg=what) as e:
+                    ul.decrypt_signing_seed(path, b"right")
+                self.assertNotIsInstance(e.exception, ul.WrongPassphrase, what)
 
     def test_push_error_keeps_the_detail_apart(self):
         real = ul._compose

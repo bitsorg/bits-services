@@ -111,12 +111,17 @@ def decrypt_signing_seed(enc_path, passphrase):
         if len(seed) != 32:
             raise UnlockError("%s does not hold an Ed25519 key" % enc_path)
         return base64.b64encode(seed).decode()
+    # Only a passphrase that does not open an encrypted PEM is a wrong one (the lockout counts it).
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    if b"-----BEGIN ENCRYPTED PRIVATE KEY-----" not in pem:
+        raise UnlockError("%s is not an encrypted key (a box or an encrypted PEM)" % enc_path)
     try:
         key = s.load_pem_private_key(pem, password=passphrase)
-        raw = key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())
     except (ValueError, TypeError):
-        raise WrongPassphrase("wrong passphrase, or not an encrypted Ed25519 key")
-    return base64.b64encode(raw).decode()
+        raise WrongPassphrase("wrong passphrase for %s" % enc_path)
+    if not isinstance(key, ed25519.Ed25519PrivateKey):
+        raise UnlockError("%s does not hold an Ed25519 key" % enc_path)
+    return base64.b64encode(key.private_bytes(s.Encoding.Raw, s.PrivateFormat.Raw, s.NoEncryption())).decode()
 
 
 def push(slot, value, service):
