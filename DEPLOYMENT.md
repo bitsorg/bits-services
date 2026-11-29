@@ -253,6 +253,10 @@ testbed's compose (its own data dir can then be deleted).
 
 ## The orchestrator's shadow certification and outside audit copy (M4)
 
+The orchestrator's database (`/orch`, the `orch-data` volume) is the services' alone,
+mode 0700; on a volume made before, once: `docker compose exec bits-orchestrator
+chmod 700 /orch` (the worker warns until then).
+
 The worker recomputes every certification the bits-manifests CI signs and
 compares it with what was signed; it signs and commits nothing. Set in `.env`:
 

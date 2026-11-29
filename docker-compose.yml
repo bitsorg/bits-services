@@ -194,7 +194,7 @@ services:
         RUN pip install --no-cache-dir /src/console-backend cryptography pyyaml requests boto3
         # /data (persistent passkey store) must be writable by the runtime user; a
         # fresh named volume mounted here inherits this ownership.
-        RUN install -d -o nobody -g nogroup /data /orch
+        RUN install -d -o nobody -g nogroup /data && install -d -m 0700 -o nobody -g nogroup /orch
         USER nobody
         EXPOSE 8443
         CMD ["uvicorn","console_backend.main:app","--host","0.0.0.0","--port","8443","--ssl-keyfile","/certs/key.pem","--ssl-certfile","/certs/cert.pem"]
