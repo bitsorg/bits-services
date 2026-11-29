@@ -129,6 +129,13 @@ class SiteStoreTest(unittest.TestCase):
         with self.assertRaisesRegex(ss.Refused, "no '"):
             ss.plan(CONFIG, {"BITS_STORE_V_SK": "it's"})
 
+    def test_a_hand_written_line_is_read_as_docker_compose_reads_it(self):
+        with open(ss.CREDENTIALS, "w") as f:
+            f.write("BITS_STORE_V_AK=\"a\\\"b\"  # by hand\nBITS_STORE_V_SK=plain  # a comment\n"
+                    "BITS_STORE_W_AK='lit #x' # c\nBITS_STORE_W_SK=  spaced\n")
+        self.assertEqual(ss._credentials(), {"BITS_STORE_V_AK": 'a"b', "BITS_STORE_V_SK": "plain",
+                                             "BITS_STORE_W_AK": "lit #x", "BITS_STORE_W_SK": "spaced"})
+
     def test_the_config_directory_stays_in_the_checkout(self):
         for d in ("/etc", "../elsewhere"):
             with mock.patch.object(ss.unlocking, "_env_file", lambda: {"BITS_STORE_CONFIG_DIR": d}):

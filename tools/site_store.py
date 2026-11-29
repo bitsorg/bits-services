@@ -59,14 +59,29 @@ def config_path():
     return os.path.join(d, "config.json")
 
 
+def _env_value(raw):
+    """A value as docker compose reads an env file's: 'literal', "quoted" (backslash
+    escapes), or bare up to a ` #` comment; after a quote, nothing. Not compose's $VAR
+    of a bare or double-quoted value: write one with a $ in single quotes."""
+    raw = raw.strip()
+    if raw[:1] == "'" and "'" in raw[1:]:
+        return raw[1:raw.index("'", 1)]
+    if raw[:1] == '"':
+        m = re.match(r'"((?:[^"\\]|\\.)*)"', raw)
+        if m:
+            return re.sub(r"\\(.)", r"\1", m.group(1))
+    return re.split(r"\s+#", raw, maxsplit=1)[0].rstrip()
+
+
 def _credentials():
-    """{NAME: value} of secrets/bits-store.env: NAME='value' lines, as apply writes them."""
+    """{NAME: value} of secrets/bits-store.env: NAME='value' lines as apply writes them,
+    or as written by hand (quoted either way, a comment after them)."""
     text, _ = site_profile.read_regular(CREDENTIALS)
     out = {}
     for line in (text or "").splitlines():
         name, sep, value = line.partition("=")
         if sep and NAME.fullmatch(name.strip()):
-            out[name.strip()] = value[1:-1] if len(value) > 1 and value[0] == value[-1] == "'" else value
+            out[name.strip()] = _env_value(value)
     return out
 
 
