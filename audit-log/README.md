@@ -31,7 +31,9 @@ database, not against root on that host; for that it moves to another node:
     curl -s https://cvmfs-bits-01.cern.ch:8443/healthz
 
 Serve HTTPS (set `AUDIT_TLS_CERT` / `AUDIT_TLS_KEY`): the token crosses the
-network; the key file must be readable by uid 65534 too. Back up `AUDIT_DATA_DIR`; it is the copy that survives losing the
+network, and without them the service refuses to start (`AUDIT_PLAIN_HTTP=1` allows
+plain HTTP, for an internal network only: a node that served plain HTTP before needs
+one of the two to start again); the key file must be readable by uid 65534 too. Back up `AUDIT_DATA_DIR`; it is the copy that survives losing the
 orchestrator's host.
 
 ## Connect the orchestrator

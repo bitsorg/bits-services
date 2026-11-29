@@ -38,6 +38,8 @@ Python standard library only. Configuration from the environment:
     AUDIT_READ_TOKEN   optional read-only token (or AUDIT_READ_TOKEN_FILE)
     AUDIT_LISTEN       host:port (default 0.0.0.0:8443)
     AUDIT_TLS_CERT, AUDIT_TLS_KEY   serve HTTPS when both are set
+    AUDIT_PLAIN_HTTP   1: plain HTTP without them (an internal network only);
+                       else the service refuses to start without TLS
     AUDIT_CHAINS       further chains, comma-separated; the write token of each in
                        AUDIT_CHAIN_TOKENS/<name>/token (default /run/audit-chains);
                        a chain without its token is left out, with a warning
@@ -378,6 +380,10 @@ def chain_tokens(names, directory):
 def main():
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    if not (os.environ.get("AUDIT_TLS_CERT") and os.environ.get("AUDIT_TLS_KEY")) \
+            and os.environ.get("AUDIT_PLAIN_HTTP") != "1":
+        raise SystemExit("audit-log: no AUDIT_TLS_CERT and AUDIT_TLS_KEY: the token would cross"
+                         " the network in clear (AUDIT_PLAIN_HTTP=1 on an internal network)")
     srv = make_server(os.environ.get("AUDIT_DATA", "/data"),
                       os.environ.get("AUDIT_LISTEN", "0.0.0.0:8443"),
                       _secret("AUDIT_TOKEN"), _secret("AUDIT_READ_TOKEN"),

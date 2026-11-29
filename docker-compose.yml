@@ -646,6 +646,7 @@ services:
       AUDIT_LISTEN: "0.0.0.0:8443"
       AUDIT_TOKEN_FILE: /run/secrets/audit_token
       AUDIT_CHAINS: bits-admin                # chain-bits-admin.jsonl, its own token
+      AUDIT_PLAIN_HTTP: "1"                   # audit-net and admin-audit-net: this host only
       AUDIT_CHAIN_TOKENS: /run/audit-chains
     secrets:
       - audit_token

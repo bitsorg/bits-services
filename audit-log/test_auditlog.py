@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -217,6 +218,18 @@ class TestTLS(unittest.TestCase):
                                      headers={"Authorization": "Bearer w"})
         with urllib.request.urlopen(req, timeout=5, context=ctx) as r:
             self.assertEqual(json.load(r)["seq"], 0)
+
+
+class MainTest(unittest.TestCase):
+    def test_no_plain_http_unless_asked(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AUDIT_")}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                self.assertRaisesRegex(SystemExit, "AUDIT_PLAIN_HTTP=1"):
+            auditlog.main()
+        with mock.patch.dict(os.environ, dict(env, AUDIT_PLAIN_HTTP="1"), clear=True), \
+                mock.patch.object(auditlog, "make_server", side_effect=RuntimeError("would serve")), \
+                self.assertRaisesRegex(RuntimeError, "would serve"):
+            auditlog.main()
 
 
 if __name__ == "__main__":
