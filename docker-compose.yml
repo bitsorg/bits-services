@@ -249,9 +249,10 @@ services:
       BITS_WEBAUTHN_CREDENTIALS: "${BITS_WEBAUTHN_CREDENTIALS:-/data/creds.json}"
       BITS_WEBAUTHN_REQUIRE_UV: "${BITS_WEBAUTHN_REQUIRE_UV:-1}"
       BITS_ENROLLMENT_AUTHORITY: "${BITS_ENROLLMENT_AUTHORITY:-1}"
-      # Pending bits login/sign/certify requests a client address may hold (0: no limit).
-      # It needs the clients' own addresses: IPv6 through docker-proxy has its gateway's.
+      # Pending bits login/sign/certify requests of each user on a client address, and of
+      # the address in all (0: no limit). IPv6 through docker-proxy has its gateway's address.
       BITS_CLI_PENDING_PER_ADDRESS: "${BITS_CLI_PENDING_PER_ADDRESS:-4}"
+      BITS_CLI_PENDING_PER_HOST: "${BITS_CLI_PENDING_PER_HOST:-8}"
       # Store tokens (DEPLOYMENT.md, "Store tokens"): signed by the security proxy's
       # route; off until the route, key id, issuer and audience are set.
       BITS_STORE_TOKEN_SIGN_ROUTE: "${BITS_STORE_TOKEN_SIGN_ROUTE:-}"
