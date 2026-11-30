@@ -517,6 +517,8 @@ services:
     command: ["-config", "/etc/bits-store/config.json", "-listen", ":8098", "-data", "/var/lib/bits-store",
               "-admin-listen", "bits-store-admin:8099"]
     restart: unless-stopped
+    # bits-store waits up to 50 s for the requests under way (an upload's promote)
+    stop_grace_period: 60s
     read_only: true
     cap_drop:
       - ALL
