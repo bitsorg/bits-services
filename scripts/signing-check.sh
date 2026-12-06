@@ -29,7 +29,10 @@ probe() {
   docker compose exec -T "$SVC" python3 - 2>/dev/null <<'PY'
 try:
     from console_backend import config, signproxy
-    from bits_helpers import trust
+    try:
+        from bits.trust import signatures as trust
+    except ImportError:      # a bits older than the src/ layout
+        from bits_helpers import trust
     print("OK " + signproxy.call(config.Settings(), trust.proxy_pubkey)[0])
 except Exception as e:
     kind = "unconfigured " if type(e).__name__ == "Unavailable" else ""
