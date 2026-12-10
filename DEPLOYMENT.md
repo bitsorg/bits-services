@@ -846,3 +846,6 @@ only that community's.
    the worker adds the tables (the chat's unanswered questions and the tokens, migrations
    28 and 29), and until it has, the backend's orchestrator routes answer 503.
 3. A new key voids every token issued.
+4. A token: `scripts/read-token.sh NAME [--days N] [--communities a,b] --out FILE` (FILE
+   gets mode 600; without `--out` the token is printed). It lasts N days, 90 at most and by default, and reads every community unless
+   some are named. An expired token answers 401 "not authenticated": mint another.
